@@ -182,11 +182,17 @@ class SolityClient:
 
     async def control(self, device_id: str, control_type: str, option: str = "1") -> dict:
         """Send a control command (open / close / get_status / ...)."""
-        return await self._authed(
+        data = await self._authed(
             "PUT",
             f"/api_v2/controlDevice/{device_id}",
             {"controlType": control_type, "optionValue": option},
         )
+        if control_type in ("open", "close"):
+            # The integration does not yet read a success/failure field from
+            # this reply (its name is unknown); log it so it can be learned
+            # from real replies (enable debug logging for 'solity').
+            _LOGGER.debug("Solity %s reply: %s", control_type, data)
+        return data
 
     async def get_status(self, device_id: str) -> dict:
         """Return parsed lock status (deadBolt, battery, counts, ...)."""
