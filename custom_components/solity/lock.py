@@ -88,6 +88,7 @@ class SolityLock(CoordinatorEntity[SolityStatusCoordinator], LockEntity):
         send = client.close if action == "lock" else client.open
         try:
             async with self.coordinator.command():
+                self.coordinator.note_motor()
                 started = time.monotonic()
                 try:
                     await send(self.coordinator.device_id)

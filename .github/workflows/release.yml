@@ -1,0 +1,64 @@
+# main에 manifest.json 버전이 바뀐 커밋이 들어오면 v<버전> 태그와 GitHub 릴리스를 자동으로 만든다.
+# 릴리스 본문은 README "변경 이력" 표의 해당 버전 행에서 가져온다.
+# 이미 같은 태그가 있으면 아무것도 하지 않는다.
+name: Release on version bump
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/solity/manifest.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: |
+          v=$(jq -r .version custom_components/solity/manifest.json)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if tag exists
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1 \
+             || git ls-remote --exit-code --tags origin "refs/tags/${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build notes from README
+        if: steps.check.outputs.exists == 'false'
+        id: notes
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          # README 변경 이력 표의 "| **v<버전>** | 내용 |" 또는 "| v<버전> | 내용 |" 행
+          row=$(grep -m1 -E "^\| *(\*\*)?v${v//./\\.}(\*\*)? *\|" README.md || true)
+          body=$(printf '%s' "$row" | sed -E 's/^\|[^|]*\| *//; s/ *\| *$//')
+          if [ -n "$body" ]; then
+            printf '%s\n' "$body" | sed 's/, /\n/g' | sed 's/^/- /' > notes.md
+          else
+            echo "manifest 버전 $v" > notes.md
+          fi
+          echo "name=v$v" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.notes.outputs.name }}" \
+            --notes-file notes.md

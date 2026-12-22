@@ -22,6 +22,7 @@ from .const import (
     HA_UNLOCK_RETRY_DELAY,
     HA_UNLOCK_SETTLE,
     LOG_MEDIA_REMOTE,
+    MOTOR_SAG_SECONDS,
     OPEN_LOG_CODES,
     RECOVER_DELAYS,
     TOLERATED_STATUS_FAILURES,
@@ -112,6 +113,10 @@ class SolityStatusCoordinator(DataUpdateCoordinator[dict]):
         # Optional pre-wake poll (solity.wake) and when the last one started.
         self._wake_task: asyncio.Task | None = None
         self._last_wake: float | None = None
+        # Battery at rest (see MOTOR_SAG_SECONDS): when the motor last ran
+        # (loop time) and the last battery reading taken outside that window.
+        self._motor_at: float | None = None
+        self._rest_battery: int | None = None
 
     # -------------------------------------------------------------- commands
     @contextlib.asynccontextmanager
@@ -127,6 +132,29 @@ class SolityStatusCoordinator(DataUpdateCoordinator[dict]):
             self._commands -= 1
             if not self._commands:
                 self._command_idle.set()
+
+    @callback
+    def note_motor(self) -> None:
+        """The motor runs now (open/close): battery reads low for a while."""
+        self._motor_at = asyncio.get_running_loop().time()
+
+    def _rest_corrected(self, data: dict) -> dict:
+        """Keep the at-rest battery while the motor drags the reading down."""
+        battery = _as_int(data.get("battery"))
+        if battery is None:
+            return data
+        now = asyncio.get_running_loop().time()
+        if self._motor_at is None or now - self._motor_at > MOTOR_SAG_SECONDS:
+            self._rest_battery = battery
+            return data
+        if self._rest_battery is not None and battery < self._rest_battery:
+            _LOGGER.debug(
+                "Solity battery under load %s%%, keeping %s%%",
+                battery,
+                self._rest_battery,
+            )
+            return {**data, "battery": self._rest_battery}
+        return data
 
     @callback
     def record_command(self, action: str, seconds: float) -> None:
@@ -239,6 +267,7 @@ class SolityStatusCoordinator(DataUpdateCoordinator[dict]):
         self.last_poll_ok = True
         self._door_assumed = False
         self._stale_locked = False
+        data = self._rest_corrected(data)
         if self._grace_until is not None:
             if _as_int(data.get("deadBolt")) == 1 and (
                 asyncio.get_running_loop().time() < self._grace_until
@@ -297,6 +326,9 @@ class SolityStatusCoordinator(DataUpdateCoordinator[dict]):
         """
         if from_ha:
             self._grace_until = asyncio.get_running_loop().time() + UNLOCK_GRACE
+        else:
+            # Opened at the door (or remotely, seen in the log): the motor ran.
+            self.note_motor()
         data = dict(self.data or {})
         data["deadBolt"] = 0
         if assume_open:

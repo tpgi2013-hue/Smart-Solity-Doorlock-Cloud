@@ -74,6 +74,12 @@ UNLOCK_GRACE = 5
 # later. Opens detected in the log (code, card, fingerprint ...) keep the
 # immediate check above. The unlock itself is never delayed.
 HA_UNLOCK_SETTLE = 5
+
+# The motor drags the battery voltage down for a few seconds: a status read
+# right after an open/close shows ~6-9 % less (68 % -> 59 %). Within this
+# many seconds after an open (logged or sent from HA) or a close sent from HA,
+# a lower battery reading is replaced by the last reading taken at rest.
+MOTOR_SAG_SECONDS = 15
 HA_UNLOCK_POLL_RETRIES = 1
 HA_UNLOCK_RETRY_DELAY = 3
 
